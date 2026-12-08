@@ -10,12 +10,12 @@
 | `clients` | any | `—` or list of IPs in hotspot mode |
 | `lan_mode` | boolean | `true` for Wi-Fi, `false` for direct Hotspot |
 | `security` | string | `wpa` or `open` |
-| `wifi_password` | string | **Intentionally visible to everyone** — the page is a Wi-Fi QR sharing channel |
+| `wifi_password` | string | Join credentials, visibility-scoped: the running Beam hotspot's own password is public (guests need it to join); in LAN mode the OS-detected/manual Wi-Fi password is the owner's credential and is returned **owner-only** (empty for guests) |
 | `wifi_ssid` / `wifi_source` | string | Effective join SSID + source (`hotspot`/`auto`/`manual`/`none`) |
 | `version` / `is_admin` | string/boolean | Version, and whether the requester is the device owner (loopback peer or valid `X-Beam-Owner` token) |
 | `owner_token` | string | **Owner contexts only** (loopback/token/bridge): 64-hex session owner token. Absent from guest responses entirely |
 | `default_lang` | string | Default language for new visitors (`ar` or `en`) — session-only, browser keeps a copy in localStorage |
-| `shared_dir` | string | Path of the single share folder (`~/Downloads/Beam`) — shown on the page |
+| `shared_dir` | string | Path of the single managed temp folder (`~/Downloads/Beam-Temp`) — shown on the page |
 | `mdns_url` | string | `http://beam.local:2004` — friendly name that works on all systems (mDNS) |
 | `plain_url` | string | `http://beam:2004` — works on Windows (LLMNR) |
 | `idle_seconds` | number | Seconds remaining before idle auto-shutdown (`-1` if disabled) |
@@ -35,8 +35,39 @@
 | `GET /api/net/clients` | Lightweight live-device path (polled every 3 seconds): `{clients, clients_count}` |
 | `POST /api/net/start` / `/api/net/stop` | Start/stop the network (LAN/hotspot) |
 | `GET /api/logs` / `POST /api/logs/clear` | View the log (in-memory ring: last 500 lines) / **clear it completely** |
-| `GET`+`POST /api/config` | Settings **for the session only — no config.json file** (no code field of any kind — removed permanently). Accepts `port` and `max_file_mb` and `ssid` and `default_lang` (`ar`/`en` only — anything else is `400`). The UI keeps a copy in localStorage and re-fills it automatically |
+| `GET`+`POST /api/config` | Settings **for the session only — no config.json file** (no code field of any kind — removed permanently). Accepts `port` and `max_file_mb` and `ssid` and `default_lang` (`ar`/`en` only — anything else is `400`) and `temp_dir` (absolute only; filesystem roots/system dirs rejected; moves nothing — new uploads simply go to the new dir). The UI keeps a copy in localStorage and re-fills it automatically |
 | `POST /api/server/stop` | Stop the server (exits the process) — has a round ⏻ icon-only button in the page header (owner only, one click then closes the tab or shows a stopped screen) |
+
+## Registry sharing (current model)
+
+All sharing goes through an in-memory registry rooted at the managed temp
+folder (`~/Downloads/Beam-Temp`). Completed uploads land there as real files
+with their original relative names; anything present there is downloadable,
+and removing a managed share deletes its real bytes. Host files copied into
+the temp folder (or indexed via `/api/share`) appear automatically.
+
+| Path | Auth | Description |
+|---|---|---|
+| `GET /api/shares` | public | List shares `{id,name,kind,size,owner,owner_id,source,available,mtime}` (never secrets) |
+| `POST /api/share` | owner only | Index a host-disk abs file/dir (system roots blocked) → `{id, share_secret}` |
+| `POST /api/share/guest` | public | Announce a guest upload `{name,size,kind,owner_id,owner}` → `{id, session, share_secret, piece_len}`; `owner_id` is a random client id, never the owner token |
+| `GET /r/<id>` (+HEAD, Range) | public | Download a share; dir shares stream a STORE zip |
+| `POST /api/unshare` | creator secret or owner | Remove a share and its managed bytes |
+| `GET /api/browse?dir=<abs>` | owner only | Host folder picker listing |
+| `GET /api/relay/need?owner_id=X` | secret-gated | Long-poll (~25s) for live-relay jobs; jobs are disclosed only to an admin or a caller presenting the share's secret (`X-Beam-Share-Secrets` header) |
+| `POST /api/relay/piece?token=T` | job token | Stream raw relay bytes to a waiting `/r/` download |
+| `POST /api/presence` | public | Guest-owner heartbeat keeping live relay alive (`owner_id` charset/length bounded) |
+| `GET /api/temp` | public | `{path,size,warn_bytes,quota_bytes}` for the managed folder |
+| `POST /api/temp/clean` | owner only | Wipe the managed folder (manual cleanup; frees quota) |
+| `GET /api/folder.zip?prefix=P` | public | One-click STORE zip of every completed guest file under a virtual folder prefix |
+
+Upload sessions are bound to the device that created them (peer IP): another
+LAN device gets `403 up_forbidden` on status/piece/complete and cannot even
+enumerate the session via `/upload_sessions` or `/upload_find`. Legacy unbound
+sessions are claimed by their first non-admin writer. Optional hard disk cap:
+`BEAM_TEMP_QUOTA_BYTES` (0 = disabled) refuses NEW sessions/announces/
+multipart uploads with `413` when current temp size + declared size would
+exceed it; in-flight uploads may still complete and nothing is auto-deleted.
 
 ## Folders (v1.4.0)
 - Paths are relative in the style `Docs/2026/a.pdf` (depth ≤ 10, length ≤ 512, no dot segments/symlinks) — violations return `400`.
@@ -45,7 +76,7 @@
 - `GET /download?file=a/b.txt` and `GET /file_hash?file=a/b.txt` work with paths (with Range).
 - `GET /download_zip?dir=Docs[&method=store]` streams the folder as ZIP-STORE only (no compression, ZIP-only policy for widest device compat; `method=deflate` or any other codec is `400 zip_store_only`). Default `method=store` sends an exact `Content-Length` whenever the archive fits plain zip32 limits, otherwise it falls back to chunked streaming. Empty subdirectories are included as explicit entries. `Content-Disposition` carries both `filename="X.zip"` (ASCII fallback) and `filename*=` (UTF-8).
   `GET /download_zip?dir=Docs&preflight=1` runs the same pre-checks and returns `{ok:true, files, bytes, name, method}` as JSON without streaming — the web UI calls it first so server errors surface as readable text instead of a corrupt download.
-- `POST /delete` accepts `{file:path}` or `{dir:path}` (safe recursive delete inside the share folder + pruning empty folders).
+- `POST /delete` accepts `{file:path}` or `{dir:path}` (safe recursive delete inside the share folder + pruning empty folders). Authorized callers only: the device owner, or the share creator presenting that share's `share_secret` (JSON field or `X-Beam-Share-Secret` header) for a registry entry whose managed path is exactly the target — other LAN devices get `403 owner_only`.
 - The chunked-upload protocol accepts `name` with a relative path — each file is an independent session (resume/checksums as-is).
 
 ## Transfer modes + always-compressed folders (v1.5.0, unified in v1.6.x)
@@ -92,7 +123,7 @@
   `upload` + `upload_queue` + `upload_zip` → `download` → `net` → `app` (boot).
 - `GET /api/status` includes `limits` (chunks/compression/search/polling) — the UI
   applies them via `applyLimits()` and resets timers (`resetPolling`) instead of a hard-coded copy.
-- Security: `Content-Security-Policy` + `X-Frame-Options: SAMEORIGIN` + `X-Content-Type-Options: nosniff` on HTML and files.
+- Security: `Content-Security-Policy` (including `frame-ancestors`, which governs embedding — `X-Frame-Options` is intentionally omitted so the phone wrapper iframe keeps working) + `X-Content-Type-Options: nosniff` on HTML and files.
 - Updates: unified tick + full pause when `document.hidden` + `fetchClients` for the owner only with the modal open.
 
 ## Centralized settings (v1.6.x)
@@ -108,6 +139,6 @@
 ## No side files + auto-shutdown (v1.6.0)
 - No `config.json`, no `logs/` folder, no `Shared/` next to the program — permanently.
 - Port is fixed at **2004** (`http://<ip>:2004`), changed only with the `--port` flag.
-- Single share folder: `~/Downloads/Beam` (auto-created + one-time migration from the old `Shared/`).
+- Single managed folder: `~/Downloads/Beam-Temp` (auto-created; every completed upload and host copy lands there as a real file).
 - The server opens the browser itself on start (except with `--no-browser`).
 - Any HTTP request (except `/health`) resets the idle counter; after **5 hours** of silence (`--idle-timeout`, and `0` disables it) the server shuts itself down.
