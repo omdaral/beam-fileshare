@@ -157,6 +157,36 @@
 - لوحة **جلسات الرفع القابلة للاستئناف** تعرض ما توقف مع زر استئناف.
 - القائمة **تتحدث تلقائياً** كل بضع ثوانٍ — لا يوجد زر تحديث.
 
+## الذكاء الاصطناعي (MCP)
+
+Beam فيه **سيرفر MCP** مدمج، فأي AI يدعم MCP (Claude Desktop، opencode، Cursor...) يقدر يستخدم Beam كصندوق أدوات الملفات على جهازك — الـ AI ينسّق وBeam ينفّذ:
+
+```bash
+Beam --mcp        # أو: Beam mcp
+```
+
+- لو Beam شغال بالفعل على المنفذ 2004 يتصل به؛ لو مش شغال يشغّل المحرك نفسه (بدون متصفح) ويقف لما الـ AI يقطع الاتصال.
+- الأدوات: `beam_status` · `beam_list` · `beam_read` · `beam_download` · `beam_write` · `beam_upload` · `beam_discover` · `beam_send_to` · `beam_delete` · `beam_zip` · `beam_share` · `beam_unshare` · `beam_shares` · `beam_temp` · `beam_clean`. وبـ `beam_discover` + `beam_send_to` يقدر الـ AI يلاقي جهاز Beam تاني على الشبكة (مثلاً التليفون) ويبعت له الملفات مباشرة.
+- مثال إعداد opencode (V2) في `opencode.json`:
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "beam": {
+        "type": "local",
+        "command": ["/path/to/Beam", "--mcp"],
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
+> ⚠️ الأدوات تعمل بصلاحيات المالك كاملة: الحذف والتنظيف ينفذان فوراً بدون تأكيد. اوصل AI تثق فيه فقط.
+>
+> الدليل الكامل (كل الأدوات والحدود وإعداد العملاء): [docs/AI.md](docs/AI.md).
+
 ## أنماط الشبكة
 
 | الوضع | الوصف |

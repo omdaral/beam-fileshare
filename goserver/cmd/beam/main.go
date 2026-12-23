@@ -5,6 +5,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -29,12 +30,22 @@ func main() {
 	lanFlag := flag.Bool("lan-mode", false, "use current network without hotspot")
 	langFlag := flag.String("lang", core.Cfg.DefaultLang, "default UI language for new visitors (ar or en)")
 	noBrowserFlag := flag.Bool("no-browser", false, "do not auto-open the web UI in the browser")
+	mcpFlag := flag.Bool("mcp", false, "run as an MCP server on stdio so AI agents can use Beam's file tools")
 	tlsFlag := flag.Bool("tls", false, "serve HTTPS with a self-signed LAN cert (https://<ip>:port)")
 	noTLSFlag := flag.Bool("no-tls", false, "deprecated: HTTP is now the default (kept for compat)")
 	tlsRegenFlag := flag.Bool("tls-regen", false, "regenerate the self-signed TLS cert on boot")
 	// Default honors BEAM_IDLE_TIMEOUT (ApplyEnvOverrides ran before flags).
 	idleFlag := flag.Duration("idle-timeout", core.IdleTimeout, "auto shutdown after this long without activity (0 disables, e.g. 30m, 5h)")
 	flag.Parse()
+
+	// MCP mode: stdout is the JSON-RPC channel, so every other print
+	// (engine chatter, Arabic startup lines) goes to stderr from here on.
+	mcpMode := *mcpFlag || (flag.NArg() > 0 && flag.Arg(0) == "mcp")
+	var mcpOut io.Writer
+	if mcpMode {
+		mcpOut = os.Stdout
+		os.Stdout = os.Stderr
+	}
 
 	port := *portFlag
 	core.IdleTimeout = *idleFlag
@@ -76,6 +87,18 @@ func main() {
 			fmt.Printf("تعذر تجهيز شهادة HTTPS (%s) — نكمل بـ HTTP.\n", err)
 			core.TLSEnabled = false
 		}
+	}
+
+	// MCP mode: stdio JSON-RPC for AI agents. Attach to a running Beam or
+	// start the engine in-process, then serve tools until the client closes
+	// stdin. No hotspot, no browser, no idle monitor in this mode. This runs
+	// BEFORE the temp-folder housekeeping below: attaching to a running
+	// instance must never sweep its live upload sessions from a second
+	// process (the MCP process does the housekeeping only when it owns the
+	// engine).
+	if mcpMode {
+		runMCPMode(port, mcpOut)
+		return
 	}
 
 	// Restore pre-restart temp files FIRST so they count as live and are
@@ -227,6 +250,54 @@ func main() {
 		if ok, msg := core.HotspotStop("ar"); ok {
 			fmt.Println(msg)
 		}
+	}
+}
+
+// runMCPMode serves the MCP stdio protocol for AI agents. It attaches to an
+// already-running Beam on port, or starts the engine in-process when none is
+// running (and stops it again when the MCP client goes away).
+func runMCPMode(port int, out io.Writer) {
+	base, healthy := core.DetectBeamURL(port)
+	started := false
+	if !healthy {
+		if core.IsPortOpen(port) {
+			fmt.Fprintf(os.Stderr, "البورت %d مشغول ببرنامج آخر (ليس Beam) — MCP محتاج سيرفر Beam شغال.\n", port)
+			os.Exit(2)
+		}
+		// Boot housekeeping only when this process owns the engine:
+		// restoring prior shares and sweeping stale upload sessions in a
+		// process that merely attaches would corrupt the running server.
+		loose, adopted := core.RestoreTempShares()
+		if loose+adopted > 0 {
+			fmt.Fprintf(os.Stderr, "  استعادة مشاركات سابقة: %d ملفات + %d ملفات قديمة بأسمائها\n", loose, adopted)
+		}
+		core.SweepUploads()
+		core.SweepTempOrphans()
+		go func() {
+			if err := core.Run(port); err != nil && err != http.ErrServerClosed {
+				fmt.Fprintln(os.Stderr, "Run:", err)
+			}
+		}()
+		started = true
+		for i := 0; i < 100; i++ {
+			time.Sleep(100 * time.Millisecond)
+			if u, ok := core.DetectBeamURL(port); ok {
+				base, healthy = u, true
+				break
+			}
+		}
+		if !healthy {
+			fmt.Fprintln(os.Stderr, "تعذر تشغيل سيرفر Beam لـ MCP.")
+			os.Exit(2)
+		}
+	}
+	srv := core.NewAIServer(base)
+	fmt.Fprintf(os.Stderr, "Beam MCP جاهز (%d أدوات) على %s\n", len(srv.Tools), base)
+	if err := core.RunMCPStdio(os.Stdin, out, srv); err != nil {
+		fmt.Fprintln(os.Stderr, "MCP:", err)
+	}
+	if started {
+		core.Shutdown()
 	}
 }
 

@@ -115,6 +115,36 @@ File sharing works through a unified file registry rooted at `~/Downloads/Beam-T
 - The list **updates automatically** every few seconds — there is no refresh button.
 - One fast transfer mode: **reliable + fast automatically** (parallel verified pieces) — no separate turbo switch; large files fall back to direct browser download automatically.
 
+## AI agents (MCP)
+
+Beam ships an **MCP server**, so any MCP-capable AI client (Claude Desktop, opencode, Cursor, ...) can drive it as a file toolbox: the AI orchestrates, Beam executes.
+
+```bash
+Beam --mcp        # same as: Beam mcp
+```
+
+- If Beam is already running on port 2004 the MCP server attaches to it; otherwise it starts the engine in-process (no browser) and stops it when the AI client disconnects.
+- Tools: `beam_status` · `beam_list` · `beam_read` · `beam_download` · `beam_write` · `beam_upload` · `beam_discover` · `beam_send_to` · `beam_delete` · `beam_zip` · `beam_share` · `beam_unshare` · `beam_shares` · `beam_temp` · `beam_clean`. With `beam_discover` + `beam_send_to` an AI can also find another Beam device on the network (e.g. a phone) and send files straight to it.
+- opencode (V2) setup in `opencode.json`:
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "beam": {
+        "type": "local",
+        "command": ["/path/to/Beam", "--mcp"],
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
+> ⚠️ Tools run with full owner permissions: delete, clean and unshare execute immediately without a confirmation gate. Only connect an AI you trust.
+>
+> Full guide (tools, limits, client setup): [docs/AI.md](docs/AI.md).
+
 ## Network modes
 
 | Mode | Description |

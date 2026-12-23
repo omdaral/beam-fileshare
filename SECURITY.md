@@ -13,9 +13,9 @@ We support the latest `v1.6.x` release published on the [Releases page](https://
 
 Beam is a **local-network app**. There are no accounts and no cloud:
 
-- **The only access control is the Wi-Fi / hotspot password.** Anyone who joins your network can open `http://<ip>:2004`, upload, download, and delete.
+- **Joining the network is the first gate.** Anyone who joins your Wi-Fi/hotspot can open `http://<ip>:2004`, upload, and download. Deleting is stricter: only the device owner, or the share's creator presenting its per-share secret (`POST /api/unshare`, `POST /delete`), may remove files/shares. Upload sessions are likewise bound to the device that created them.
 - Default transport is plain HTTP on port `2004` (no certificate warnings). For encrypted LAN traffic run with `--tls` (`BEAM_TLS=1`) and verify the printed SHA-256 fingerprint.
-- Settings are session-only, the log is in-memory (last 500 lines), shares live in `~/Downloads/Beam`. There is no `config.json` or log file to leak.
+- Settings are session-only, the log is in-memory (last 500 lines), shares live in `~/Downloads/Beam-Temp`. There is no `config.json` or log file to leak. An optional hard cap (`BEAM_TEMP_QUOTA_BYTES`, off by default) refuses new uploads before the managed folder can fill the disk; cleanup is manual (`POST /api/temp/clean`, owner only).
 - The Android wrapper uses cleartext LAN + `allowNavigation` for private ranges by design (see `mobile/capacitor.config.json`).
 
 Choose your network carefully. Do not run Beam on a network you do not trust.

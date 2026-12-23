@@ -3,6 +3,13 @@
 All notable changes to Beam are documented here.
 The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Added (AI / MCP)
+
+- `Beam --mcp` (or `Beam mcp`): built-in MCP stdio server so any AI client can use Beam as its file toolbox. Attaches to a running instance or starts the engine in-process (and stops it when the client disconnects); 15 tools (`beam_status`, `beam_list`, `beam_read`, `beam_download`, `beam_write`, `beam_upload`, `beam_discover`, `beam_send_to`, `beam_delete`, `beam_zip`, `beam_share`, `beam_unshare`, `beam_shares`, `beam_temp`, `beam_clean`) backed by the existing HTTP API: verified resumable uploads, ranged reads, ZIP export, share indexing, temp cleanup. Loopback-only owner context (no owner token ever exposed to the AI), stdlib-only JSON-RPC, full test coverage (`ai_tools_test.go`). Docs: `docs/AI.md`.
+- Cross-device sending (`beam_discover` + `beam_send_to`): discover other Beam servers on the LAN (ARP neighbors + `beam.local`/`beam` answers + a concurrent `/health` sweep of the local /24 on port 2004, in-memory 10s cache, self excluded) and send a local file/folder straight to one — by URL/IP, `beam.local`, the `"phone"` shorthand, or a discovered name. Client-side only: the wire protocol is unchanged and the target sees an ordinary guest upload.
+
 ## [1.7.1] — 2026-09-23
 
 ### Added
