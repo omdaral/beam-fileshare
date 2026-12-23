@@ -346,6 +346,39 @@ func BeamHealthy(port int) bool {
 	return false
 }
 
+// DetectBeamURL probes loopback for a running Beam server on port and
+// returns its base URL. Unlike BeamHealthy it does not depend on this
+// process's TLSEnabled: an MCP client may attach to a TLS instance started
+// by another process (the self-signed loopback cert is accepted).
+func DetectBeamURL(port int) (string, bool) {
+	timeout := beamHealthyTimeout()
+	plain := &http.Client{Timeout: timeout}
+	pinned := &http.Client{Timeout: timeout,
+		Transport: &http.Transport{TLSClientConfig: insecureTLSConfig()}}
+	for _, scheme := range []string{"http://", "https://"} {
+		c := plain
+		if scheme == "https://" {
+			c = pinned
+		}
+		for _, host := range []string{"127.0.0.1", "::1"} {
+			base := scheme + net.JoinHostPort(host, strconv.Itoa(port))
+			resp, err := c.Get(base + "/health")
+			if err != nil {
+				continue
+			}
+			var v struct {
+				OK bool `json:"ok"`
+			}
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			if resp.StatusCode == 200 && json.Unmarshal(body, &v) == nil && v.OK {
+				return base, true
+			}
+		}
+	}
+	return "", false
+}
+
 // JoinRunningInstance opens the already-running Beam web UI instead of
 // failing on a busy port. Returns true when it handled the situation
 // (the caller must then exit 0).
